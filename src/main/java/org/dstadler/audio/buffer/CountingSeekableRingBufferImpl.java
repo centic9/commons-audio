@@ -241,6 +241,10 @@ public class CountingSeekableRingBufferImpl implements CountingSeekableRingBuffe
     private double getPerSecond(AtomicLong bytesWrittenOverall) {
         long time = System.currentTimeMillis() - start;
 
+        if (time == 0) {
+            return 0;
+        }
+
         // multiply by thousand to convert from milliseconds to seconds
         return ((double) bytesWrittenOverall.get()) * 1000 / time;
     }
