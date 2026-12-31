@@ -3,16 +3,13 @@ package org.dstadler.audio.fm4;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.apache.commons.io.FileUtils;
-import org.apache.commons.io.HexDump;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.time.DateFormatUtils;
 import org.apache.commons.lang3.time.DateUtils;
 import org.apache.commons.lang3.time.FastDateFormat;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequest;
-import org.apache.hc.client5.http.impl.classic.CloseableHttpResponse;
-import org.apache.hc.core5.http.HttpEntity;
-import org.apache.hc.core5.http.io.entity.EntityUtils;
+import org.apache.hc.core5.http.io.HttpClientResponseHandler;
 import org.dstadler.commons.http5.HttpClientWrapper5;
 import org.dstadler.commons.logging.jdk.LoggerFactory;
 import org.dstadler.commons.net.UrlUtils;
@@ -21,10 +18,8 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import tools.jackson.core.JacksonException;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
@@ -34,7 +29,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.logging.Logger;
 
-import static org.dstadler.audio.fm4.FM4.RESPONSE_INVALID_STREAM;
 import static org.dstadler.audio.fm4.FM4Stream.FM4_STREAM_URL_BASE;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -220,11 +214,9 @@ public class FM4Test {
     }
 
     /**
-     * Verify that the FM4 stream server continues to respond this strange error message
-     * instead of a valid HTTP status code when an invalid stream-url is used.
+     * Verify that the FM4 stream server properly responds with HTTP 404
      *
-     * If this changes, we should adjust the handling of this error message in some
-     * places.
+     * In the past, it returned 200 with an error message in the body
      */
     @Test
     public void testNotFoundIsHTTP200PlusMessage() throws IOException {
@@ -235,25 +227,12 @@ public class FM4Test {
             // Range: bytes=0-40
             httpGet.setHeader("Range", "bytes=0-40");
 
-            try (CloseableHttpResponse response = httpClient.getHttpClient().execute(httpGet)) {
-                HttpEntity entity = HttpClientWrapper5.checkAndFetch(response, url);
-                try {
-                    byte[] bytes = new byte[41];
-                    IOUtils.read(entity.getContent(), bytes);
-                    ByteArrayOutputStream stream = new ByteArrayOutputStream();
-                    HexDump.dump(bytes, 0, stream, 0);
-                    log.info(stream.toString(StandardCharsets.UTF_8));
-
-                    final String content = new String(bytes, 0, 31, StandardCharsets.UTF_8);
-                    assertTrue(RESPONSE_INVALID_STREAM.contains(content.replace("\n", "").replace("\r", "")),
-                            "Fetched " + url + ", had: " + content);
-                } finally {
-                    // ensure all content is taken out to free resources
-                    EntityUtils.consume(entity);
-                }
-            } catch (SocketTimeoutException e) {
-                // sometimes the server reports with timeout
-            }
+            httpClient.getHttpClient().execute(httpGet, (HttpClientResponseHandler<Void>) response -> {
+                log.info("Had: " + response + " and content " +
+                        IOUtils.toString(response.getEntity().getContent(), StandardCharsets.UTF_8));
+                assertEquals(404, response.getCode());
+                return null;
+            });
         }
     }
 }
