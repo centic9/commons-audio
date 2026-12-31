@@ -6,7 +6,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.classic.methods.HttpHead;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequest;
-import org.apache.hc.client5.http.impl.classic.CloseableHttpResponse;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.dstadler.commons.http5.HttpClientWrapper5;
@@ -82,9 +81,8 @@ public class RangeDownloadHTTP implements RangeDownload {
     }
 
     private long getStreamLength(String url) throws IOException {
-        final long length;
         final HttpUriRequest httpHead = new HttpHead(url);
-        try (CloseableHttpResponse response = httpClient.getHttpClient().execute(httpHead)) {
+        return httpClient.getHttpClient().execute(httpHead, response -> {
             HttpEntity entity = HttpClientWrapper5.checkAndFetch(response, url);
             try {
                 String headers = Arrays.toString(response.getHeaders());
@@ -100,7 +98,7 @@ public class RangeDownloadHTTP implements RangeDownload {
                         "Need a HTTP header-response for 'Content-Length' for %s, but got: %s",
                         url, headers);
 
-                length = Long.parseLong(response.getFirstHeader("Content-Length").getValue());
+                return Long.parseLong(response.getFirstHeader("Content-Length").getValue());
             } finally {
                 // ensure all content is taken out to free resources
                 EntityUtils.consume(entity);
@@ -109,8 +107,7 @@ public class RangeDownloadHTTP implements RangeDownload {
             // for some reason the connection to the URL might be stale now,
             // forcing to close the connections seems to help
             //httpClient.getHttpClient().getConnectionManager().closeIdleConnections(0, TimeUnit.SECONDS);
-        }
-        return length;
+        });
     }
 
     @Override
@@ -119,16 +116,19 @@ public class RangeDownloadHTTP implements RangeDownload {
     }
 
     @Override
-    public byte[] readRange(long start, int size) throws IOException {
+    public byte[] readRange(long start, int sizeIn) throws IOException {
         Preconditions.checkArgument(start <= length,
                 "Tried to start reading beyond the end of the stream. " +
                         "Size of stream: %s, position to read: %s, size to read: %s",
-                length, start, size);
+                length, start, sizeIn);
 
-        if(start + size > length) {
+        int size;
+        if(start + sizeIn > length) {
             log.info("Reducing number of bytes to read for %s at position %,d from %,d bytes to %,d bytes because of length of stream %,d".formatted(
-                    url, start, size, length - start, length));
+                    url, start, sizeIn, length - start, length));
             size = (int)(length - start);
+        } else {
+            size = sizeIn;
         }
 
         final HttpUriRequest httpGet = new HttpGet(url);
@@ -145,7 +145,7 @@ public class RangeDownloadHTTP implements RangeDownload {
         // Range: bytes=0-1023
         httpGet.setHeader("Range", "bytes=" + start + "-" + end);
 
-        try (CloseableHttpResponse response = httpClient.getHttpClient().execute(httpGet)) {
+        return httpClient.getHttpClient().execute(httpGet, response -> {
             HttpEntity entity = HttpClientWrapper5.checkAndFetch(response, url);
             try {
                 // The FM4 server returns a text/html response if the show was removed after 7 days
@@ -157,15 +157,18 @@ public class RangeDownloadHTTP implements RangeDownload {
 
                 byte[] bytes = new byte[size];
                 int bytesRead = IOUtils.read(entity.getContent(), bytes);
+
+                // return an adjusted array if we read less bytes than expected
                 if (bytesRead < size) {
                     return Arrays.copyOf(bytes, bytesRead);
                 }
+
                 return bytes;
             } finally {
                 // ensure all content is taken out to free resources
                 EntityUtils.consume(entity);
             }
-        }
+        });
     }
 
     @Override
